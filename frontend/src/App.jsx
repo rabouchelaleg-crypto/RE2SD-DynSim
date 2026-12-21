@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from "react";
-import { Play, Square, Hammer, Plus, Trash2, Link2 } from "lucide-react";
+import React, { useMemo, useRef, useState } from "react";
+import { Play, Square, Hammer, Plus, Trash2, Link2, Download, Upload } from "lucide-react";
 
 const BLOCK_TEMPLATES = [
   { type: "Step", label: "Step", params: { stepTime: 1, finalValue: 1 } },
   { type: "Sum", label: "Sum (+-)", params: { signs: "+-" } },
   { type: "Gain", label: "Gain", params: { gain: 2 } },
+  { type: "PID", label: "PID", params: { kp: 2, ki: 1, kd: 0.2 } },
   { type: "Integrator", label: "Integrator (1/s)", params: { initial: 0 } },
   { type: "Scope", label: "Scope", params: {} }
 ];
@@ -22,40 +23,56 @@ function rk45Step(f, t, y, h) {
 function simulateDiagram(blocks, wires, duration = 6, dt = 0.05) {
   const stepBlock = blocks.find((b) => b.type === "Step");
   const gainBlock = blocks.find((b) => b.type === "Gain");
+  const pidBlock = blocks.find((b) => b.type === "PID");
   const intBlock = blocks.find((b) => b.type === "Integrator");
+
   const hasFeedback = wires.some((w) => {
     const src = blocks.find((b) => b.id === w.from);
     const dst = blocks.find((b) => b.id === w.to);
-    return src?.type === "Integrator" && dst?.type === "Sum";
+    return (src?.type === "Integrator" || src?.type === "PID") && dst?.type === "Sum";
   });
 
   const stepTime = stepBlock?.params?.stepTime ?? 1;
   const finalValue = stepBlock?.params?.finalValue ?? 1;
-  const gain = gainBlock?.params?.gain ?? 2;
+  const gain = gainBlock?.params?.gain ?? 1;
+  const kp = pidBlock?.params?.kp ?? 2;
+  const ki = pidBlock?.params?.ki ?? 1;
+  const kd = pidBlock?.params?.kd ?? 0.2;
+
   let y = intBlock?.params?.initial ?? 0;
+  let integral = 0;
+  let prevErr = 0;
 
   const points = [];
   for (let t = 0; t <= duration; t += dt) {
     const u = t >= stepTime ? finalValue : 0;
+    const err = hasFeedback ? u - y : u;
+
+    let control = err * gain;
+    if (pidBlock) {
+      integral += err * dt;
+      const deriv = (err - prevErr) / dt;
+      control = kp * err + ki * integral + kd * deriv;
+      prevErr = err;
+    }
+
     if (intBlock) {
-      const rhs = (_time, state) => {
-        const err = hasFeedback ? u - state : u;
-        return err * gain;
-      };
+      const rhs = (_time, state) => control - 0.3 * state;
       y = rk45Step(rhs, t, y, dt);
       points.push({ t: Number(t.toFixed(2)), u, y: Number(y.toFixed(3)) });
     } else {
-      points.push({ t: Number(t.toFixed(2)), u, y: Number((u * gain).toFixed(3)) });
+      points.push({ t: Number(t.toFixed(2)), u, y: Number(control.toFixed(3)) });
     }
   }
   return points;
 }
 
 export default function App() {
+  const fileInputRef = useRef(null);
   const [blocks, setBlocks] = useState([
     { id: "b1", type: "Step", label: "Step", x: 50, y: 110, params: { stepTime: 1, finalValue: 1 } },
     { id: "b2", type: "Sum", label: "Sum", x: 200, y: 110, params: { signs: "+-" } },
-    { id: "b3", type: "Gain", label: "Gain", x: 350, y: 110, params: { gain: 2 } },
+    { id: "b3", type: "PID", label: "PID", x: 350, y: 110, params: { kp: 2, ki: 1, kd: 0.2 } },
     { id: "b4", type: "Integrator", label: "1/s", x: 500, y: 110, params: { initial: 0 } },
     { id: "b5", type: "Scope", label: "Scope", x: 660, y: 110, params: {} }
   ]);
@@ -69,7 +86,7 @@ export default function App() {
   const [connectMode, setConnectMode] = useState(false);
   const [pendingFrom, setPendingFrom] = useState(null);
   const [selectedId, setSelectedId] = useState("b3");
-  const [status, setStatus] = useState("Ready (RK45)");
+  const [status, setStatus] = useState("Ready (PID + RK45)");
   const [draggingId, setDraggingId] = useState(null);
   const [data, setData] = useState(() => simulateDiagram(blocks, wires));
 
@@ -120,11 +137,43 @@ export default function App() {
     }
   };
 
+  const handleSaveJson = () => {
+    const payload = { schema: "re2sd-dyn.json", version: "0.2", blocks, wires };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "model.re2sd-dyn.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatus("Saved model.re2sd-dyn.json");
+  };
+
+  const handleLoadJson = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (Array.isArray(parsed.blocks) && Array.isArray(parsed.wires)) {
+          setBlocks(parsed.blocks);
+          setWires(parsed.wires);
+          setData(simulateDiagram(parsed.blocks, parsed.wires));
+          setStatus(`Loaded ${file.name}`);
+        }
+      } catch {
+        setStatus("Invalid JSON file");
+      }
+    };
+    reader.readAsText(file);
+  };
+
   const handleBuild = () => setStatus(`Built (${blocks.length} blocks, ${wires.length} wires)`);
   const handleRun = () => {
-    setStatus("Running RK45");
+    setStatus("Running PID + RK45");
     setData(simulateDiagram(blocks, wires));
-    setTimeout(() => setStatus("Completed (RK45)"), 120);
+    setTimeout(() => setStatus("Completed"), 120);
   };
   const handleStop = () => {
     setPendingFrom(null);
@@ -143,20 +192,17 @@ export default function App() {
 
   return (
     <div style={{ minHeight: "100vh", background: "#0f172a", color: "#e2e8f0", fontFamily: "sans-serif", display: "flex", flexDirection: "column" }}>
-      <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 16px", background: "#1e293b", borderBottom: "1px solid #334155" }}>
+      <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 16px", background: "#1e293b", borderBottom: "1px solid #334155", flexWrap: "wrap", gap: 8 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <strong>RE2SD-DynSim</strong>
-          <span style={{ fontSize: 12, color: "#94a3b8" }}>Simulink-Style Workbench (RK45)</span>
+          <span style={{ fontSize: 12, color: "#94a3b8" }}>Simulink-Style Workbench</span>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <span style={{ fontSize: 12, color: "#38bdf8", marginRight: 8 }}>Status: {status}</span>
-          <button
-            onClick={() => {
-              setConnectMode((v) => !v);
-              setPendingFrom(null);
-            }}
-            style={btn(connectMode ? "#7c3aed" : "#334155")}
-          >
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12, color: "#38bdf8", marginRight: 6 }}>Status: {status}</span>
+          <button onClick={handleSaveJson} style={btn("#0f766e")}><Download size={14} /> Save JSON</button>
+          <button onClick={() => fileInputRef.current?.click()} style={btn("#475569")}><Upload size={14} /> Load JSON</button>
+          <input ref={fileInputRef} type="file" accept=".json" onChange={handleLoadJson} style={{ display: "none" }} />
+          <button onClick={() => { setConnectMode((v) => !v); setPendingFrom(null); }} style={btn(connectMode ? "#7c3aed" : "#334155")}>
             <Link2 size={14} /> {connectMode ? "WIRE: ON" : "WIRE"}
           </button>
           <button onClick={handleBuild} style={btn("#0284c7")}><Hammer size={14} /> BUILD</button>
@@ -253,7 +299,7 @@ export default function App() {
                   {k}
                   <input
                     type="number"
-                    step="0.5"
+                    step="0.2"
                     value={v}
                     onChange={(e) => updateParam(k, e.target.value)}
                     style={{ padding: 6, background: "#0f172a", color: "#fff", border: "1px solid #475569", borderRadius: 4 }}
@@ -266,7 +312,7 @@ export default function App() {
       </div>
 
       <section style={{ height: 200, background: "#020617", borderTop: "1px solid #334155", padding: 10 }}>
-        <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 4 }}>Scope (أصفر: Step `u` ، أزرق: RK45 Output `y` ، برتقالي: Feedback Wire)</div>
+        <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 4 }}>Scope (أصفر: Step `u` ، أزرق: PID + RK45 Output `y`)</div>
         <svg width="720" height="170" style={{ maxWidth: "100%" }}>
           <polyline fill="none" stroke="#facc15" strokeWidth="2" points={toSvgPoints("u")} />
           <polyline fill="none" stroke="#38bdf8" strokeWidth="2" points={toSvgPoints("y")} />
