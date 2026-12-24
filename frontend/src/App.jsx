@@ -107,6 +107,17 @@ export default function App() {
     [blocks, selectedId]
   );
 
+  const metrics = useMemo(() => {
+    if (!data.length) return { maxY: 0, finalY: 0, err: 0 };
+    const maxY = Math.max(...data.map((p) => p.y));
+    const finalP = data[data.length - 1];
+    return {
+      maxY: maxY.toFixed(3),
+      finalY: finalP.y.toFixed(3),
+      err: (finalP.u - finalP.y).toFixed(3)
+    };
+  }, [data]);
+
   const addBlock = (tpl) => {
     const id = "b" + Date.now();
     setBlocks((prev) => [
@@ -336,7 +347,9 @@ export default function App() {
       </div>
 
       <section style={{ height: 200, background: "#020617", borderTop: "1px solid #334155", padding: 10 }}>
-        <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 4 }}>Scope (أصفر: Step `u` ، أزرق: TF/PID + RK45 Output `y`)</div>
+        <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 4 }}>
+          Scope (أصفر: Step `u` ، أزرق: TF/PID + RK45 Output `y`) — Max y: {metrics.maxY} | Final y: {metrics.finalY} | Err: {metrics.err}
+        </div>
         <svg width="720" height="170" style={{ maxWidth: "100%" }}>
           <polyline fill="none" stroke="#facc15" strokeWidth="2" points={toSvgPoints("u")} />
           <polyline fill="none" stroke="#38bdf8" strokeWidth="2" points={toSvgPoints("y")} />
