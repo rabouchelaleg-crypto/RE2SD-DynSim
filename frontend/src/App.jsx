@@ -5,6 +5,7 @@ const BLOCK_TEMPLATES = [
   { type: "Step", label: "Step", params: { stepTime: 1, finalValue: 1 } },
   { type: "Sum", label: "Sum (+-)", params: { signs: "+-" } },
   { type: "Gain", label: "Gain", params: { gain: 2 } },
+  { type: "Saturation", label: "Saturation", params: { min: -2, max: 2 } },
   { type: "PID", label: "PID", params: { kp: 2, ki: 1, kd: 0.2 } },
   { type: "TransferFcn", label: "Transfer Fcn", params: { num: 1, tau: 1 } },
   { type: "Integrator", label: "Integrator (1/s)", params: { initial: 0 } },
@@ -27,6 +28,7 @@ function simulateDiagram(blocks, wires, duration = 6, dt = 0.05) {
 
   const stepBlock = blocks.find((b) => b.type === "Step");
   const gainBlock = blocks.find((b) => b.type === "Gain");
+  const satBlock = blocks.find((b) => b.type === "Saturation");
   const pidBlock = blocks.find((b) => b.type === "PID");
   const tfBlock = blocks.find((b) => b.type === "TransferFcn");
   const intBlock = blocks.find((b) => b.type === "Integrator");
@@ -40,6 +42,8 @@ function simulateDiagram(blocks, wires, duration = 6, dt = 0.05) {
   const stepTime = stepBlock?.params?.stepTime ?? 1;
   const finalValue = stepBlock?.params?.finalValue ?? 1;
   const gain = gainBlock?.params?.gain ?? 1;
+  const satMin = satBlock?.params?.min ?? -2;
+  const satMax = satBlock?.params?.max ?? 2;
   const kp = pidBlock?.params?.kp ?? 2;
   const ki = pidBlock?.params?.ki ?? 1;
   const kd = pidBlock?.params?.kd ?? 0.2;
@@ -61,6 +65,10 @@ function simulateDiagram(blocks, wires, duration = 6, dt = 0.05) {
       const deriv = (err - prevErr) / safeDt;
       control = kp * err + ki * integral + kd * deriv;
       prevErr = err;
+    }
+
+    if (satBlock) {
+      control = Math.max(satMin, Math.min(satMax, control));
     }
 
     if (tfBlock) {
@@ -98,7 +106,7 @@ export default function App() {
   const [connectMode, setConnectMode] = useState(false);
   const [pendingFrom, setPendingFrom] = useState(null);
   const [selectedId, setSelectedId] = useState("b4");
-  const [status, setStatus] = useState("Ready (TF + PID + RK45)");
+  const [status, setStatus] = useState("Ready (Sat + TF + PID + RK45)");
   const [draggingId, setDraggingId] = useState(null);
   const [data, setData] = useState(() => simulateDiagram(blocks, wires, tStop, dt));
 
@@ -134,6 +142,11 @@ export default function App() {
     setSelectedId(null);
   };
 
+  const deleteWire = (wireId) => {
+    setWires((prev) => prev.filter((w) => w.id !== wireId));
+    setStatus("Wire deleted");
+  };
+
   const updateParam = (key, value) => {
     setBlocks((prev) =>
       prev.map((b) => (b.id === selectedId ? { ...b, params: { ...b.params, [key]: Number(value) } } : b))
@@ -161,7 +174,7 @@ export default function App() {
   };
 
   const handleSaveJson = () => {
-    const payload = { schema: "re2sd-dyn.json", version: "0.3", tStop, dt, blocks, wires };
+    const payload = { schema: "re2sd-dyn.json", version: "0.4", tStop, dt, blocks, wires };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -266,7 +279,7 @@ export default function App() {
           onPointerUp={() => setDraggingId(null)}
           style={{ position: "relative", flex: 1, backgroundImage: "radial-gradient(#334155 1px, transparent 1px)", backgroundSize: "20px 20px", overflow: "hidden" }}
         >
-          <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }}>
+          <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
             {wires.map((w) => {
               const src = blocks.find((b) => b.id === w.from);
               const dst = blocks.find((b) => b.id === w.to);
@@ -279,7 +292,12 @@ export default function App() {
               const d = isFeedback
                 ? `M ${x1} ${y1} L ${x1 + 16} ${y1} L ${x1 + 16} ${y1 + 65} L ${x2 - 16} ${y1 + 65} L ${x2 - 16} ${y2} L ${x2} ${y2}`
                 : `M ${x1} ${y1} L ${(x1 + x2) / 2} ${y1} L ${(x1 + x2) / 2} ${y2} L ${x2} ${y2}`;
-              return <path key={w.id} d={d} fill="none" stroke={isFeedback ? "#f59e0b" : "#38bdf8"} strokeWidth="2" />;
+              return (
+                <g key={w.id} onClick={() => deleteWire(w.id)} style={{ cursor: "pointer" }}>
+                  <path d={d} fill="none" stroke="transparent" strokeWidth="12" />
+                  <path d={d} fill="none" stroke={isFeedback ? "#f59e0b" : "#38bdf8"} strokeWidth="2" />
+                </g>
+              );
             })}
           </svg>
 
@@ -325,7 +343,7 @@ export default function App() {
             )}
           </div>
           {!selectedBlock ? (
-            <div style={{ fontSize: 12, color: "#94a3b8" }}>اختر بلوكاً لتعديل قيمه.</div>
+            <div style={{ fontSize: 12, color: "#94a3b8" }}>Select a block to edit parameters.</div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <div style={{ fontSize: 12, color: "#94a3b8" }}>Type: {selectedBlock.type}</div>
@@ -348,7 +366,7 @@ export default function App() {
 
       <section style={{ height: 200, background: "#020617", borderTop: "1px solid #334155", padding: 10 }}>
         <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 4 }}>
-          Scope (أصفر: Step `u` ، أزرق: TF/PID + RK45 Output `y`) — Max y: {metrics.maxY} | Final y: {metrics.finalY} | Err: {metrics.err}
+          Scope (Yellow: Step u, Blue: Output y) — Max y: {metrics.maxY} | Final y: {metrics.finalY} | Err: {metrics.err}
         </div>
         <svg width="720" height="170" style={{ maxWidth: "100%" }}>
           <polyline fill="none" stroke="#facc15" strokeWidth="2" points={toSvgPoints("u")} />
