@@ -183,7 +183,20 @@ export default function App() {
     a.click();
     URL.revokeObjectURL(url);
     setStatus("Saved model.re2sd-dyn.json");
+  };  
+  const handleExportCsv = () => {
+    const header = "t,u,y\n";
+    const rows = data.map((p) => `${p.t},${p.u},${p.y}`).join("\n");
+    const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "results.re2sd-dyn.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatus("Exported results.re2sd-dyn.csv");
   };
+
 
   const handleLoadJson = (e) => {
     const file = e.target.files?.[0];
@@ -248,6 +261,9 @@ export default function App() {
           </label>
           <span style={{ fontSize: 12, color: "#38bdf8", marginRight: 4 }}>Status: {status}</span>
           <button onClick={handleSaveJson} style={btn("#0f766e")}><Download size={14} /> Save JSON</button>
+          <button onClick={handleExportCsv} style={btn("#0369a1")}>
+            <Download size={14} /> Export CSV
+          </button>
           <button onClick={() => fileInputRef.current?.click()} style={btn("#475569")}><Upload size={14} /> Load JSON</button>
           <input ref={fileInputRef} type="file" accept=".json" onChange={handleLoadJson} style={{ display: "none" }} />
           <button onClick={() => { setConnectMode((v) => !v); setPendingFrom(null); }} style={btn(connectMode ? "#7c3aed" : "#334155")}>
